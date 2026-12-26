@@ -1,138 +1,73 @@
-# datamap
+# data-map
 
-A catalog page for the JSON and JSONL data files on one machine, generated from a short hand-written seed. For each file it shows who writes it, what one row is, whether it's fresh, how big it is, and how to read its time key in DuckDB. It also names every data file on disk that the seed doesn't mention, so the page can't quietly fall behind.
+[English](README.en.md)
 
-```sh
-cd examples/homelab && ./demo.sh
-# unregistered: data/scratch/test-run.jsonl
-# datamap: 5 registered, 1 stale; 1 unregistered, 0 missing; wrote datamap.md
-# ok  block 1: -- Hourly mean temperature, without sensor dropouts
-# ...
-# queries: 4 blocks, 0 bad
-```
+给一台机器上的数据文件（JSON、JSONL）自动生成一页目录：每个文件是谁写的、一行记的是什么、还在不在更新、里面的时间该怎么读。给人看，也给 AI Agent 看。
 
-The page from that run is [examples/homelab/datamap.md](examples/homelab/datamap.md). datamap is one Python script, standard library only, with a test suite.
+生成出来的页有这样一张总表，下面再逐个文件细说（数据是编的，[整页在这里](examples/homelab/datamap.md)）：
 
-## Why
+| 名字 | 路径 | 新不新鲜 | 大小 |
+|---|---|---|---|
+| Weather station | data/weather/readings.jsonl | ✓ 4 min ago | 12 rows, 610B |
+| To-do export | data/todo/export.json | ✗ 3 d ago | 660B |
+| To-do export errors | data/todo/export-errors.jsonl | not created yet | — |
 
-A machine with a few cron jobs, loggers and exports collects JSONL files, and after a while nobody remembers all of them, AI agents included.
+整个工具是一个 Python 脚本，只用标准库。
 
-- **Every session rediscovers the data.** Which file has the power readings, what's in a row, is anything still writing it? An agent finds out by listing directories and reading the first lines of files, every time, and sometimes it guesses.
-- **Timestamps come in a dozen formats, and DuckDB's `read_json_auto` treats them differently.** Given a `T` and an offset, it converts the value to UTC and drops the offset. Given a space instead of the `T`, it leaves the value as text. A query that uses the column as is can be off by hours without any error.
-- **Hand-written docs rot.** A data catalog written once is wrong a month later: files move, new loggers appear, old ones stop.
+## 解决什么问题
 
-## How it works
+我的机器上有几个 AI Agent 和一批定时任务，数据都写成 JSONL 文件。文件一多，三件事反复出现：
 
-- **The seed** (`datamap-seed.md`) is the human half. It has one row per data file: its writer, what a row is, how often it's written, how stale is too stale, the key that holds its time, and its gotchas. It also lists the directories to scan, the files to leave out, some ground rules and example queries.
-- **datamap measures the rest** every time it runs: whether the file is there, when it was last written, rows and size, the format of the time key in the first and last rows, and the DuckDB expression that reads that format correctly.
-- **Reconciliation.** Every file under a scanned directory with a listed suffix must be claimed by a Data or Ignored row. Anything else is named at the end of the page and makes `datamap --check` exit 1. So does a Data row whose file is gone.
+- **每开一个新会话，Agent 都把这些文件重新翻一遍。** 哪个文件记的是什么、还有没有程序在写，它得一个个打开看，费额度，有时候还会猜错。
+- **时间读错了不报错。** 每个程序写时间的格式不一样。用 DuckDB 查的时候，有的会被换算成 UTC、原来的时区丢掉，有的会被当成文字。照着列名直接查，结果可能差几个小时，而且没有任何提示。
+- **手写的说明很快就不准了。** 文件挪了位置，多了新的，旧的停了，说明还是一个月前的样子。
 
-Run `datamap --write` from a timer so the page stays current, and point your agent at the page. For Claude Code that's one line in CLAUDE.md, such as "The data files on this machine and how to query them: datamap.md".
+## 怎么做的
 
-## Quick start
+一页目录分成两半：
+
+1. **人写的那一半**放在一份种子文件里（[例子](examples/homelab/datamap-seed.md)），一个数据文件一行：谁写的、一行记的是什么、谁在读、多久没更新算不正常、有什么坑。
+2. **机器量的那一半**每次运行都重新量：文件在不在、最后什么时候更新、有多少行、时间是什么格式、在 DuckDB 里怎么写才读得对。
+
+然后**对账**：盘上有、种子里没登记的文件，和种子里登记了、盘上找不到的文件，都会在页末点名，`datamap --check` 同时返回 1。接进定时任务以后，目录落后了自己会报出来。
+
+## 几个取舍
+
+- **不搬数据。** 文件留在原来的地方，要查就用 DuckDB 直接读。多一个数据库，就多一份要同步的东西。
+- **能量出来的就不让人写。** 手写的只留机器量不出来的那几样，写得越少，过期的越少。
+- **给 Agent 留一句指路，不把整页塞给它。** 我在同一台机器上拿另一页文档试过，次数不多：只留一句「要查这个，看那一页」，需要的 6 次它都自己去读了，不需要的 3 次都没读；把整页塞进每个会话的开头，花费是前一种的两倍以上。
+- **有的文件本来就不一定存在。** 只有出了事才会有的文件，比如错误日志，单独标成 `optional`。要是天天报缺，真缺的那次就没人看了。
+
+## 怎么用
+
+先用编的数据跑一遍：
 
 ```sh
 git clone https://github.com/ees85050-lab/data-map.git
 cd data-map/examples/homelab
-./demo.sh        # sets the example files' times, writes datamap.md, runs the queries
+./demo.sh
 ```
 
-On your own machine, put `datamap` on your PATH and write `datamap-seed.md` in the directory your data paths are relative to (start from the example's seed). Then:
+用在自己的机器上：把 `datamap` 放进 PATH，照着例子写一份 `datamap-seed.md`，然后：
 
-```sh
-datamap --check  # lists the files the seed doesn't cover; add rows until it's clean
-datamap --write  # writes datamap.md next to the seed
-```
+| 命令 | 做什么 |
+|---|---|
+| `datamap --check` | 只对账，列出没登记的和找不到的，有就返回 1 |
+| `datamap --write` | 生成 `datamap.md` |
+| `datamap --sql` | 把种子里写的示例查询逐条跑一遍，看还能不能用 |
+| `datamap` | 把整页打印出来，不写文件 |
 
-## Commands
+最后给 Agent 留一句指路，比如在 CLAUDE.md 里写：「这台机器上有哪些数据、怎么查：看 datamap.md」。
 
-| Command | What it does | Exit status |
-|---|---|---|
-| `datamap` | Prints the page. | 0 |
-| `datamap --write` | Writes the page to `DATAMAP_OUT`, then lists unregistered and missing files and prints a summary. | 0 |
-| `datamap --check` | Only the list and the summary. | 1 if anything is unregistered or missing |
-| `datamap --sql` | Runs every `sql` code block in the seed's Queries section through duckdb. | 1 if any block fails |
+种子每一栏怎么填、各种时间格式在 DuckDB 里该怎么写、有哪些环境变量，在[英文说明](README.en.md)里。
 
-A broken seed, such as a Data row with the wrong number of cells or a Fresh value datamap can't read, stops it with exit status 1 and a message that names the row.
+## 限制
 
-## The seed
+- 行数只数 JSONL 的，时间格式认 JSONL 和 JSON；别的文件只能看在不在、多大、多久没更新。
+- 新不新鲜看的是文件的修改时间，不看最后一行记的时间。
+- 只在 Linux 上测过。
+- 数据本来就在数据库或数仓里的，用那边自带的目录更合适。要管权限、血缘的，看 [DataHub](https://github.com/datahub-project/datahub)、[OpenMetadata](https://github.com/open-metadata/OpenMetadata) 这类。
 
-The seed is markdown with `## ` sections. datamap reads the five below (the case of the heading doesn't matter) and ignores any others. See [examples/homelab/datamap-seed.md](examples/homelab/datamap-seed.md).
-
-- **Ground rules**: free text, copied to the top of the page.
-- **Scan**: a table `Dir | Suffixes | Depth`. Depth 0 is the directory itself, 1 adds its subdirectories, and so on. datamap skips hidden files and directories; names containing `.bak` or ending in `.lock`, `.tmp` or `~`; and `__pycache__`, `.git`, `node_modules`, `fixtures` and `.venv`. A Scan directory that doesn't exist is reported on stderr.
-- **Data**: a table with these nine columns, in this order:
-
-  | Column | What goes in it |
-  |---|---|
-  | Group | A section heading on the page. |
-  | Name | The file's name on the page. |
-  | Path | A path or a glob (`*`, `**`), relative to `DATAMAP_ROOT` or starting with `~/`. |
-  | Writer | What writes the file. |
-  | Row | What one row is. |
-  | Cadence | How often it's written, in words. |
-  | Fresh | How old the last write may be before the file counts as stale: `30m`, `2h` or `2d`. `-` means no expectation, `retired` means nothing should write it anymore. |
-  | Time key | The key that holds each row's time, dotted for nested keys (`meta.exported_at`), or `-`. |
-  | Gotchas | Anything a reader would get wrong, or `-`. |
-
-- **Ignored**: a table `Path | Why` for files under a scanned directory that aren't data. A directory listed here is ignored whole.
-- **Queries**: free text with `sql` code blocks, copied to the end of the page. `--sql` runs each block from `DATAMAP_ROOT`, so a query that breaks when a file moves gets noticed.
-
-Freshness compares the file's modification time with Fresh. A `retired` file that was written in the last two days is flagged as "retired but still written".
-
-For a set of files whose names all contain a date (`2026-10-13.jsonl`), the first row is read from the oldest name and the last row from the newest. Otherwise both come from the most recently written file. A `.json` file is read as one document (up to 20 MB), and the time key is looked up in it.
-
-## Time formats
-
-This is what datamap says for each format it recognises, checked against DuckDB 1.5. `tests/test_datamap.py` runs every expression through the duckdb you have installed and fails if one doesn't give the right instant.
-
-| Value in the file | What `read_json_auto` makes of it | Expression datamap gives |
-|---|---|---|
-| `1791964800` (epoch seconds) | a number | `to_timestamp(k)` |
-| `1791964800000` (epoch milliseconds) | a number | `to_timestamp(k / 1000)` |
-| `2026-10-14` | DATE | `k` |
-| `2026-10-14 08:00` | text | `k::TIMESTAMP` |
-| `2026-10-14T08:00:00`, `2026-10-14 08:00:00`, `2026-10-14 08:00:00.5` | TIMESTAMP | `k` |
-| `2026-10-14T08:00:00.5` (a `T` and a fraction) | text | `k::TIMESTAMP` |
-| `2026-10-14T08:00:00Z` | TIMESTAMP in UTC, without a zone | `timezone('UTC', k)` |
-| `2026-10-14 08:00:00Z` | text | `k::TIMESTAMPTZ` |
-| `2026-10-14T10:00:00+02:00` or `+0200` | TIMESTAMP converted to UTC, offset dropped | `timezone('UTC', k)` |
-| `2026-10-14 10:00:00+02:00` | text | `k::TIMESTAMPTZ` (`::TIMESTAMP` would drop the offset) |
-| `2026-10-14 10:00:00 +0200` | text that won't cast | `regexp_replace(k, ' ([+-])', '\1')::TIMESTAMPTZ` |
-
-On the page, `k` is the key quoted for DuckDB, such as `"at"` or `"meta"."exported_at"`. Keys like `at` and `when` are SQL keywords, and a query that uses them bare fails with a syntax error.
-
-A timestamp without an offset is in whatever clock its writer used, and the page says so. When the first and last rows need different expressions, the page says that instead and suggests checking the column's type with `DESCRIBE`. One common cause is Python's `isoformat()`, which leaves out the fraction when it's zero.
-
-## Configuration
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `DATAMAP_ROOT` | the current directory | Relative paths in the seed resolve against it, and `--sql` runs there. |
-| `DATAMAP_SEED` | `$DATAMAP_ROOT/datamap-seed.md` | The seed. |
-| `DATAMAP_OUT` | `$DATAMAP_ROOT/datamap.md` | Where `--write` puts the page. |
-| `DATAMAP_HOME` | your home directory | What `~/` means in the seed. |
-| `DATAMAP_NOW` | the current time | Epoch seconds. Pins the clock for tests and examples. |
-| `DATAMAP_DUCKDB` | `duckdb` | The duckdb binary for `--sql`. |
-
-Times on the page are in the local time zone; set `TZ` to change it.
-
-## Requirements
-
-Python 3.8 or newer, standard library only; tested on Linux with Python 3.12. duckdb is needed only for `--sql` and for the DuckDB test. datamap only reads your data. The one file it writes is the page, which it replaces atomically.
-
-## Tests
-
-```sh
-python3 tests/test_datamap.py
-```
-
-9 tests, about a second. The DuckDB test is skipped if duckdb isn't installed.
-
-## License
+## 许可
 
 MIT
-
-## 中文简介
-
-datamap 给一台机器上的 JSON／JSONL 数据文件生成一页目录：每个文件谁写的、一行是什么、新不新鲜、多大、时间键是什么格式、在 DuckDB 里该怎么读。人写的部分只在种子文件里（一份 markdown 表），量出来的部分每次重新量。盘上有种子没登记的数据文件、或者种子登记了但盘上没有的，页面末尾会点名，`--check` 返回 1，所以这页目录不会悄悄过期。适合当 AI 代理查「这台机器上有哪些数据、怎么查」的唯一入口。
