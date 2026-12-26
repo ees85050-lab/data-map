@@ -167,11 +167,46 @@ class Datamap(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertIn("1 retired but still written", r.stdout)
 
+    def test_optional_and_retired_files_may_be_absent(self):
+        rows = (ROW_B + "\n| B | errors | d/errors.jsonl | the test | one failure | only when a run fails | optional | t | - |"
+                "\n| B | gone | d/gone.jsonl | nobody now | one event | - | retired | t | - |")
+        self.seed(rows)
+        r = self.run_dm("--check")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("0 unregistered, 0 missing", r.stdout)
+        page = self.run_dm().stdout
+        self.assertIn("| B | errors | d/errors.jsonl | not created yet | — | — |", page)
+        self.assertIn("- Cadence: only when a run fails; not created yet", page)
+        self.assertIn("| B | gone | d/gone.jsonl | retired, file gone | — | — |", page)
+        self.assertIn("- In the seed but not on disk: none", page)
+        # once it exists it's an ordinary file: claimed by its row, and never stale however old it is
+        self.put("d/errors.jsonl", {"t": "2026-07-01T00:00:00Z"}, age=90 * 86400)
+        r = self.run_dm("--check")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("0 stale", r.stdout)
+        self.assertIn("- Cadence: only when a run fails; last written 90 d ago", self.run_dm().stdout)
+
+    def test_readers_is_an_optional_tenth_cell(self):
+        self.seed(ROW_B + " the weekly report |")
+        page = self.run_dm().stdout
+        self.assertEqual(page.count("- Readers: "), 1)
+        self.assertIn("- Writer: the test\n- Readers: the weekly report\n- Each row: one event", page)
+        self.seed(ROW_B + " - |")
+        self.assertNotIn("Readers", self.run_dm().stdout)
+        self.seed(ROW_B + " the weekly report | one too many |")
+        r = self.run_dm("--check")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("has 11 cells, needs 9 or 10", r.stderr)
+
     def test_a_broken_seed_row_fails_loudly(self):
         self.seed("| A | short | d/b.jsonl |")
         r = self.run_dm("--check")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("has 3 cells, needs 9", r.stderr)
+        self.seed(ROW_B.replace("| 10m |", "| sometimes |"))
+        r = self.run_dm("--check")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Fresh must be like 30m, 2h or 2d, or -, optional or retired, not 'sometimes'", r.stderr)
 
 
 BASE = 1791678600          # 2026-10-11 00:30:00 UTC

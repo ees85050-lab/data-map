@@ -17,11 +17,12 @@ When you add, move or retire a data file, change its row here; `datamap --check`
 
 ## Data
 
-| Group | Name | Path | Writer | Row | Cadence | Fresh | Time key | Gotchas |
-|---|---|---|---|---|---|---|---|---|
-| Sensors | Weather station | data/weather/readings.jsonl | weather-poll (cron) | one reading from the backyard station: temp_c, humidity | every 10 min | 30m | ts | temp_c is -999 when the sensor drops out; filter it |
-| Sensors | Office plug power | data/power/*.jsonl | plug-logger (systemd service) | one reading: watts, plug | hourly; a new file at each local midnight | 2h | t | watts is the reading at that moment, not an hourly average |
-| Apps | To-do export | data/todo/export.json | todo-export (cron) | the whole file: meta, and items[] with list, title, done | nightly, 03:20 UTC | 2d | meta.exported_at | replaced every night, so there's no history; done items drop out after 30 days |
+| Group | Name | Path | Writer | Row | Cadence | Fresh | Time key | Gotchas | Readers |
+|---|---|---|---|---|---|---|---|---|---|
+| Sensors | Weather station | data/weather/readings.jsonl | weather-poll (cron) | one reading from the backyard station: temp_c, humidity | every 10 min | 30m | ts | temp_c is -999 when the sensor drops out; filter it | the morning summary; the heating script |
+| Sensors | Office plug power | data/power/*.jsonl | plug-logger (systemd service) | one reading: watts, plug | hourly; a new file at each local midnight | 2h | t | watts is the reading at that moment, not an hourly average | the monthly power report |
+| Apps | To-do export | data/todo/export.json | todo-export (cron) | the whole file: meta, and items[] with list, title, done | nightly, 03:20 UTC | 2d | meta.exported_at | replaced every night, so there's no history; done items drop out after 30 days | the morning summary |
+| Apps | To-do export errors | data/todo/export-errors.jsonl | todo-export (cron) | one failed export: error | only when an export fails | optional | t | - |
 | Apps | Bookmark clicks | data/bookmarks/clicks.jsonl | the browser extension | one click: url | whenever a bookmark is clicked | - | ts_ms | private windows aren't logged |
 | Retired | Old energy feed | data/legacy/feed.jsonl | the old utility scraper (removed) | one hourly kWh total | - | retired | when | times are the scraper's local time (Europe/Berlin); superseded by the office plug |
 
